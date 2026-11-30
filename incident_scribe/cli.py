@@ -14,14 +14,15 @@ from pydantic import ValidationError
 from . import __version__
 from .claude import ClaudeCallError, TokenBudgetExceeded
 from .integrations.markdown_writer import render_markdown
-from .integrations.slack_api import SlackAPIError, fetch_thread
+from .integrations.slack_api import SlackAPIError, fetch_thread, post_report
 from .parser import parse_thread
 from .patterns.compensating import save_draft, save_draft_json
 from .schema import IncidentReport
 from .scribe import generate_report_from_stream
 
 # Exit codes: 0 ok · 1 input error · 2 usage (argparse) · 3 budget refused · 4 API/model failure
-EXIT_INPUT, EXIT_BUDGET, EXIT_API = 1, 3, 4
+# · 5 the report was generated but posting it to Slack failed (a local draft was saved)
+EXIT_INPUT, EXIT_BUDGET, EXIT_API, EXIT_POST = 1, 3, 4, 5
 
 
 def _fail(message: str, code: int) -> None:
@@ -48,6 +49,12 @@ def main(argv: list[str] | None = None) -> None:
         help="Print the JSON Schema of the --format json output and exit",
     )
     parser.add_argument("--slack-ts", metavar="TS", help="Parent message ts of the Slack thread")
+    parser.add_argument(
+        "--reply-in-thread",
+        action="store_true",
+        help="Post the finished report back into the Slack thread "
+        "(needs --slack-channel/--slack-ts and the chat:write scope)",
+    )
     parser.add_argument(
         "--format",
         choices=["markdown", "json"],
@@ -85,6 +92,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.print_schema:
         print(json.dumps(IncidentReport.model_json_schema(), indent=2))
         return
+    if args.reply_in_thread and not (args.slack_channel and args.slack_ts):
+        parser.error("--reply-in-thread needs --slack-channel and --slack-ts")
 
     try:
         if args.slack_channel:
@@ -130,6 +139,17 @@ def main(argv: list[str] | None = None) -> None:
         else:
             draft_path = save_draft_json(report.model_dump())
         print(f"\nDraft saved to: {draft_path}", file=sys.stderr)
+
+    if args.reply_in_thread:
+        markdown = output if args.format == "markdown" else render_markdown(report)
+        try:
+            posted = post_report(args.slack_channel, args.slack_ts, markdown)
+        except (SlackAPIError, OSError) as e:
+            # Compensating action: the report must never be lost because the
+            # post failed. Keep it locally and say where.
+            draft_path = save_draft(markdown)
+            _fail(f"{e}. The report was saved to {draft_path}", EXIT_POST)
+        print(f"\nPosted the report to the thread ({len(posted)} message(s)).", file=sys.stderr)
 
 
 if __name__ == "__main__":

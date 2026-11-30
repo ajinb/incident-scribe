@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- `--reply-in-thread` posts the finished report back into the Slack thread it came from
+  (`chat.postMessage`; the token needs `chat:write`). The report is converted to Slack mrkdwn
+  and escaped, so `<!channel>` in model output can't ping anyone. Link unfurling is off. Long
+  reports are split into ordered replies on line boundaries. If posting fails, the report is
+  saved as a local draft and the exit code is `5`.
+
 ### Security
 - **The default `--redact secrets` let common secrets through to the model.** The generic
   `password|secret|token|api_key` rule needed a word boundary in front of the keyword, and

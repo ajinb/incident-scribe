@@ -3,9 +3,10 @@
 Uses ``conversations.replies`` (paginated) and, when the token has
 ``users:read``, ``users.info`` to turn user IDs into display names. Requires a
 bot token (``xoxb-…``) with ``channels:history`` (or ``groups:history`` for
-private channels) in ``SLACK_BOT_TOKEN``.
+private channels) in ``SLACK_BOT_TOKEN``. Posting the report back into the
+thread (``post_report``) also needs ``chat:write``.
 
-Stdlib only: one HTTPS GET per page is not worth a dependency.
+Stdlib only: one HTTPS call per page is not worth a dependency.
 """
 
 from __future__ import annotations
@@ -49,6 +50,27 @@ def _http_get(
 ) -> dict[str, Any]:
     url = SLACK_API + method + "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    return _send(req, method, sleep)
+
+
+def _http_post_json(
+    method: str, body: dict[str, Any], token: str, *, sleep: Callable[[float], None] = time.sleep
+) -> dict[str, Any]:
+    req = urllib.request.Request(
+        SLACK_API + method,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=utf-8",
+        },
+        method="POST",
+    )
+    return _send(req, method, sleep)
+
+
+def _send(
+    req: urllib.request.Request, method: str, sleep: Callable[[float], None]
+) -> dict[str, Any]:
     for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - fixed https host
@@ -113,3 +135,99 @@ def fetch_thread(
 
     stream = parse_slack_export(json.dumps(items))
     return MessageStream(messages=stream.messages, source_type="slack_api")
+
+
+# ---------------------------------------------------------------------------- posting
+
+#: Slack accepts up to 40,000 characters of `text` but renders long messages
+#: poorly; reports are split on line boundaries into chunks this size.
+MAX_MESSAGE_CHARS = 3_500
+
+Post = Callable[[str, dict[str, Any], str], dict[str, Any]]
+
+
+def _escape(text: str) -> str:
+    """Escape Slack control characters.
+
+    The report is model output written from thread text; `<!channel>` or
+    `<https://evil|runbook>` in it must render as text, not as a mention or a
+    disguised link. https://api.slack.com/reference/surfaces/formatting#escaping
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def to_mrkdwn(markdown: str) -> str:
+    """Convert the report's Markdown to Slack mrkdwn (headings, bold, bullets)."""
+    out = []
+    for line in markdown.splitlines():
+        line = _escape(line)
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            out.append("*" + stripped.lstrip("#").strip() + "*")
+            continue
+        line = line.replace("**", "*")
+        if stripped.startswith("- "):
+            line = line[: len(line) - len(stripped)] + "• " + stripped[2:]
+        out.append(line)
+    return "\n".join(out)
+
+
+def _chunks(text: str, limit: int = MAX_MESSAGE_CHARS) -> list[str]:
+    chunks: list[str] = []
+    current: list[str] = []
+    size = 0
+    for line in text.splitlines():
+        while len(line) > limit:  # a single giant line: hard-split it
+            if current:
+                chunks.append("\n".join(current))
+                current, size = [], 0
+            chunks.append(line[:limit])
+            line = line[limit:]
+        if size + len(line) + 1 > limit and current:
+            chunks.append("\n".join(current))
+            current, size = [], 0
+        current.append(line)
+        size += len(line) + 1
+    if current:
+        chunks.append("\n".join(current))
+    return chunks or [""]
+
+
+def post_report(
+    channel: str,
+    thread_ts: str,
+    markdown: str,
+    *,
+    token: str | None = None,
+    post: Post = _http_post_json,
+) -> list[str]:
+    """Post the report as threaded replies under `thread_ts`. Returns message timestamps.
+
+    Long reports are split into several replies, in order. Link and media
+    unfurling is off so a URL in the report cannot pull a preview card into
+    the incident channel.
+    """
+    token = token or os.environ.get("SLACK_BOT_TOKEN", "")
+    if not token:
+        raise SlackAPIError("Set SLACK_BOT_TOKEN to a bot token with chat:write.")
+    posted: list[str] = []
+    for chunk in _chunks(to_mrkdwn(markdown)):
+        reply = post(
+            "chat.postMessage",
+            {
+                "channel": channel,
+                "thread_ts": thread_ts,
+                "text": chunk,
+                "mrkdwn": True,
+                "unfurl_links": False,
+                "unfurl_media": False,
+            },
+            token,
+        )
+        if not reply.get("ok"):
+            raise SlackAPIError(
+                f"chat.postMessage failed: {reply.get('error', 'unknown')}"
+                + (f" (after {len(posted)} of the report's parts were posted)" if posted else "")
+            )
+        posted.append(str(reply.get("ts", "")))
+    return posted
