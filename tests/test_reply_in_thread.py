@@ -71,9 +71,14 @@ def test_missing_token_is_a_clear_error(monkeypatch):
 def stub_pipeline(monkeypatch):
     from incident_scribe.schema import Message, MessageStream
 
-    stream = MessageStream(messages=[Message(id="m1", actor="a", timestamp="2026-11-30T10:00:00Z",
-                                             text="deploy broke checkout")],
-                           source_type="slack_api")
+    stream = MessageStream(
+        messages=[
+            Message(
+                id="m1", actor="a", timestamp="2026-11-30T10:00:00Z", text="deploy broke checkout"
+            )
+        ],
+        source_type="slack_api",
+    )
     monkeypatch.setattr(cli, "fetch_thread", lambda channel, ts: stream)
     monkeypatch.setattr(cli, "generate_report_from_stream", lambda s, redact: REPORT)
 
