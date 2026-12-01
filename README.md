@@ -57,6 +57,9 @@ incident-scribe --thread examples/sample_thread.json --save-draft
 export SLACK_BOT_TOKEN=xoxb-...
 incident-scribe --slack-channel C0123456789 --slack-ts 1713451260.000100
 
+# ...and post the finished report back into that thread (token also needs chat:write)
+incident-scribe --slack-channel C0123456789 --slack-ts 1713451260.000100 --reply-in-thread
+
 # Pasted text with local times and no dates
 incident-scribe --thread examples/sample_thread.txt --tz America/Denver --date 2026-04-18
 
@@ -159,13 +162,14 @@ export INCIDENT_SCRIBE_MAX_INPUT_TOKENS=100000      # per-call input budget; ove
 export SLACK_BOT_TOKEN=xoxb-...                     # only for --slack-channel
 ```
 
-Exit codes: `0` success · `1` input error · `2` usage · `3` refused by the token budget (nothing billed) · `4` Claude API or model failure.
+Exit codes: `0` success · `1` input error · `2` usage · `3` refused by the token budget (nothing billed) · `4` Claude API or model failure · `5` report generated but posting to Slack failed (it was saved as a local draft instead).
 
 ---
 
 ## Roadmap
 
 - [x] Pull threads directly from the Slack API (`--slack-channel`)
+- [x] Post the report back into the thread (`--reply-in-thread`)
 - [x] Local secret/PII redaction before LLM calls
 - [x] Structured outputs + published JSON Schema
 - [ ] Slack bot mode (listen to `/incident report` slash command)
