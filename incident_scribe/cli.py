@@ -7,6 +7,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import anthropic
 from pydantic import ValidationError
@@ -25,7 +26,7 @@ from .scribe import generate_report_from_stream
 EXIT_INPUT, EXIT_BUDGET, EXIT_API, EXIT_POST = 1, 3, 4, 5
 
 
-def _fail(message: str, code: int) -> None:
+def _fail(message: str, code: int) -> NoReturn:
     print(f"Error: {message}", file=sys.stderr)
     sys.exit(code)
 
@@ -149,7 +150,8 @@ def main(argv: list[str] | None = None) -> None:
             # post failed. Keep it locally and say where.
             draft_path = save_draft(markdown)
             _fail(f"{e}. The report was saved to {draft_path}", EXIT_POST)
-        print(f"\nPosted the report to the thread ({len(posted)} message(s)).", file=sys.stderr)
+        else:
+            print(f"\nPosted the report to the thread ({len(posted)} message(s)).", file=sys.stderr)
 
 
 if __name__ == "__main__":
