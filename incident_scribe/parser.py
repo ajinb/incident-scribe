@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, time, timedelta, timezone
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .schema import Message, MessageStream
 
@@ -27,7 +27,14 @@ _EPOCH_DATE = date(1970, 1, 1)
 
 
 def _zone(tz: str) -> ZoneInfo | timezone:
-    return timezone.utc if tz.upper() == "UTC" else ZoneInfo(tz)
+    if tz.upper() == "UTC":
+        return timezone.utc
+    try:
+        return ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        # ZoneInfoNotFoundError is a KeyError; surface it as a ValueError so the
+        # CLI reports a bad --tz instead of printing a traceback.
+        raise ValueError(f"unknown timezone {tz!r}; use an IANA name like Europe/London") from e
 
 
 def parse_slack_export(data: str) -> MessageStream:
@@ -43,7 +50,11 @@ def parse_slack_export(data: str) -> MessageStream:
 
     messages: list[Message] = []
     previous: datetime | None = None
+    if not isinstance(items, list):
+        raise ValueError("Unrecognized Slack export format: `messages` is not a list")
     for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            continue  # not a message object; skip rather than crash on .get()
         ts = str(item.get("ts", ""))
         try:
             dt = datetime.fromtimestamp(float(ts), tz=timezone.utc)
@@ -62,10 +73,12 @@ def parse_slack_export(data: str) -> MessageStream:
         messages.append(
             Message(
                 id=f"msg-{ts}" if ts else f"msg-{index:04d}",
-                actor=actor,
+                actor=str(actor),
                 timestamp=dt,
-                text=item.get("text", ""),
-                reactions=[r.get("name", "") for r in item.get("reactions", [])],
+                text=item.get("text") or "",
+                reactions=[
+                    r.get("name", "") for r in (item.get("reactions") or []) if isinstance(r, dict)
+                ],
                 thread_parent=thread_ts if thread_ts and thread_ts != ts else None,
             )
         )

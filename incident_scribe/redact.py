@@ -35,17 +35,29 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("OPENAI_KEY", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}")),
     ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("GITHUB_TOKEN", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})")),
+    ("GITLAB_TOKEN", re.compile(r"\bgl(?:pat|dt|rt|ptt|cbt|soat)-[A-Za-z0-9_-]{20,}")),
+    ("NPM_TOKEN", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("PYPI_TOKEN", re.compile(r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}")),
+    ("HUGGINGFACE_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{34,}\b")),
     ("SLACK_TOKEN", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}")),
     ("SLACK_WEBHOOK", re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/]+")),
     ("GOOGLE_API_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("STRIPE_KEY", re.compile(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}")),
     ("URL_CREDENTIALS", re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)")),
     ("BEARER_TOKEN", re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._~+/=-]{16,}")),
+    ("BASIC_AUTH", re.compile(r"(?i)(?<=basic )[A-Za-z0-9+/]{12,}={0,2}")),
     (
         "SECRET_VALUE",
         re.compile(
-            r"(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)"
-            r"[\"']?\s*[:=]\s*[\"']?(?P<v>[^\s\"',;]{6,})"
+            # The keyword may carry a prefix: DB_PASSWORD, AWS_SECRET_ACCESS_KEY,
+            # client_secret. A bare `\b` before the keyword missed all of those,
+            # because `_` is a word character; excluding only letters and digits
+            # lets the match start right after the `_` (and stays linear-time).
+            r"(?i)(?<![A-Za-z0-9])"
+            r"(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key"
+            r"|account[_-]?key|private[_-]?key|credentials?)"
+            # Skip values an earlier, more specific pattern already replaced.
+            r"[\"']?\s*[:=]\s*[\"']?(?P<v>(?!\[[A-Z_]+_\d+\])[^\s\"',;]{6,})"
         ),
     ),
 ]

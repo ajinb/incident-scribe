@@ -111,6 +111,8 @@ def main(argv: list[str] | None = None) -> None:
         _fail(str(e), EXIT_BUDGET)
     except (ClaudeCallError, ValidationError) as e:
         _fail(f"could not generate a report: {e}", EXIT_API)
+    except ValueError as e:  # bad INCIDENT_SCRIBE_* setting
+        _fail(str(e), EXIT_INPUT)
     except anthropic.AuthenticationError:
         _fail("Anthropic authentication failed; set ANTHROPIC_API_KEY.", EXIT_API)
     except anthropic.APIError as e:

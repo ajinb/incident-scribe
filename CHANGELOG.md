@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- **The default `--redact secrets` let common secrets through to the model.** The generic
+  `password|secret|token|api_key` rule needed a word boundary in front of the keyword, and
+  `_` is a word character. So `DB_PASSWORD=…`, `AWS_SECRET_ACCESS_KEY=…`, `client_secret: …`,
+  `GITHUB_TOKEN=…` and `AccountKey=…` were all sent verbatim. The keyword can now follow
+  `_` or `-`.
+- New patterns: `Authorization: Basic …`, GitLab (`glpat-` and friends), npm, PyPI and
+  Hugging Face tokens.
+- A value that a more specific rule has already replaced (e.g. `token: [JWT_1]`) is no
+  longer replaced a second time as a generic secret.
+
+### Fixed
+- An unknown `--tz` printed a traceback. It's now a clean input error (exit 1).
+- A Slack export with non-object items, `"text": null`, or `messages` that isn't a list
+  crashed the parser.
+- `--slack-channel` retries HTTP 429 and honours `Retry-After`. `users.info` is called once
+  per participant, so busy channels hit the rate limit. A `users.info` reply without a user
+  no longer raises `KeyError`.
+- A thread longer than `MAX_PAGES` pages is now logged as truncated instead of being cut off
+  silently.
+- `--save-draft` never overwrites. Two runs in the same second used to share a filename.
+- A non-integer or non-positive `INCIDENT_SCRIBE_MAX_TOKENS` / `_MAX_INPUT_TOKENS` is a clear
+  error instead of a traceback.
+
 ## 1.1.0 — 2026-11
 
 ### Fixed

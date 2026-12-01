@@ -60,12 +60,25 @@ def get_effort() -> str:
     return os.environ.get("INCIDENT_SCRIBE_EFFORT", DEFAULT_EFFORT)
 
 
+def _int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from None
+    if value <= 0:
+        raise ValueError(f"{name} must be positive, got {value}")
+    return value
+
+
 def get_max_tokens() -> int:
-    return int(os.environ.get("INCIDENT_SCRIBE_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)))
+    return _int_env("INCIDENT_SCRIBE_MAX_TOKENS", DEFAULT_MAX_TOKENS)
 
 
 def get_max_input_tokens() -> int:
-    return int(os.environ.get("INCIDENT_SCRIBE_MAX_INPUT_TOKENS", str(DEFAULT_MAX_INPUT_TOKENS)))
+    return _int_env("INCIDENT_SCRIBE_MAX_INPUT_TOKENS", DEFAULT_MAX_INPUT_TOKENS)
 
 
 def _count_input_tokens(

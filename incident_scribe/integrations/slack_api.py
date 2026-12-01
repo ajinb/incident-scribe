@@ -11,7 +11,10 @@ Stdlib only: one HTTPS GET per page is not worth a dependency.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -22,6 +25,10 @@ from ..schema import MessageStream
 
 SLACK_API = "https://slack.com/api/"
 MAX_PAGES = 50  # 50 × 200 messages is a long incident; stop rather than loop forever
+MAX_RATE_LIMIT_RETRIES = 3
+MAX_RETRY_AFTER_SECONDS = 60.0
+
+log = logging.getLogger(__name__)
 
 Fetch = Callable[[str, dict[str, str], str], dict[str, Any]]
 
@@ -30,11 +37,29 @@ class SlackAPIError(RuntimeError):
     pass
 
 
-def _http_get(method: str, params: dict[str, str], token: str) -> dict[str, Any]:
+def _retry_after(err: urllib.error.HTTPError) -> float:
+    try:
+        return min(float(err.headers.get("Retry-After", "1")), MAX_RETRY_AFTER_SECONDS)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _http_get(
+    method: str, params: dict[str, str], token: str, *, sleep: Callable[[float], None] = time.sleep
+) -> dict[str, Any]:
     url = SLACK_API + method + "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - fixed https host
-        return json.loads(resp.read().decode("utf-8"))
+    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - fixed https host
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            # users.info is Tier 4 and is called once per participant, so a
+            # busy incident channel hits 429 routinely. Honour Retry-After.
+            if e.code != 429 or attempt == MAX_RATE_LIMIT_RETRIES:
+                raise SlackAPIError(f"{method} failed: HTTP {e.code}") from e
+            sleep(_retry_after(e))
+    raise SlackAPIError(f"{method} failed: rate limited")  # pragma: no cover
 
 
 def fetch_thread(
@@ -59,9 +84,15 @@ def fetch_thread(
         if not page.get("ok"):
             raise SlackAPIError(f"conversations.replies failed: {page.get('error', 'unknown')}")
         items.extend(page.get("messages", []))
-        cursor = page.get("response_metadata", {}).get("next_cursor", "")
+        cursor = (page.get("response_metadata") or {}).get("next_cursor", "")
         if not cursor:
             break
+    else:
+        log.warning(
+            "thread has more than %d pages; the report covers the first %d messages only",
+            MAX_PAGES,
+            len(items),
+        )
 
     if resolve_names:
         names: dict[str, str] = {}
@@ -70,9 +101,10 @@ def fetch_thread(
             if not uid or uid in names:
                 continue
             info = fetch("users.info", {"user": uid}, token)
-            if info.get("ok"):
-                profile = info["user"].get("profile", {})
-                names[uid] = profile.get("display_name") or info["user"].get("name", uid)
+            user = info.get("user") if info.get("ok") else None
+            if isinstance(user, dict):
+                profile = user.get("profile") or {}
+                names[uid] = profile.get("display_name") or user.get("name") or uid
             else:
                 names[uid] = uid  # missing users:read scope is not fatal
         for item in items:
